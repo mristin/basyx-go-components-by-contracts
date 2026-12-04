@@ -1107,6 +1107,17 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) checkNestedSubmodel(ct
 	return gen.ImplResponse{}, true
 }
 
+// verifiedOperationShell checks the superpath of an Operation invocation and
+// returns the decoded identifier of the AAS, which the Operation's contracts
+// read through $aas.
+func (s *AssetAdministrationShellRepositoryAPIAPIService) verifiedOperationShell(ctx context.Context, operation, aasIdentifier, submodelIdentifier string) (string, gen.ImplResponse, bool) {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
+		return "", response, false
+	}
+	decodedAASIdentifier, _, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
+	return decodedAASIdentifier, response, ok
+}
+
 // LookupSuperpathShell checks that the caller may access the enclosing Asset
 // Administration Shell of a superpath request with right and that it exists.
 // The returned context must be used for all shell lookups of the request.
@@ -1483,22 +1494,24 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteFileByPathAasRep
 func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationAasRepository"
 
-	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
+	decodedAASIdentifier, response, ok := s.verifiedOperationShell(ctx, operation, aasIdentifier, submodelIdentifier)
+	if !ok {
 		return response, nil
 	}
 
-	return s.submodelAPI.InvokeOperationSubmodelRepo(ctx, submodelIdentifier, idShortPath, operationRequest, false)
+	return s.submodelAPI.InvokeOperationInShell(ctx, decodedAASIdentifier, submodelIdentifier, idShortPath, operationRequest)
 }
 
 // InvokeOperationValueOnlyAasRepository - Synchronously invokes an Operation at a specified path
 func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationValueOnlyAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationValueOnlyAasRepository"
 
-	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
+	decodedAASIdentifier, response, ok := s.verifiedOperationShell(ctx, operation, aasIdentifier, submodelIdentifier)
+	if !ok {
 		return response, nil
 	}
 
-	return s.submodelAPI.InvokeOperationValueOnly(ctx, aasIdentifier, submodelIdentifier, idShortPath, operationRequestValueOnly, false)
+	return s.submodelAPI.InvokeOperationValueOnlyInShell(ctx, decodedAASIdentifier, submodelIdentifier, idShortPath, operationRequestValueOnly)
 }
 
 // InvokeOperationAsyncAasRepository - Asynchronously invokes an Operation at a specified path
@@ -1510,11 +1523,12 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAsyncAa
 		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
 	}
 
-	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
+	decodedAASIdentifier, response, ok := s.verifiedOperationShell(ctx, operation, aasIdentifier, submodelIdentifier)
+	if !ok {
 		return response, nil
 	}
 
-	response, invokeErr := s.submodelAPI.InvokeOperationAsync(ctx, submodelIdentifier, idShortPath, operationRequest)
+	response, invokeErr := s.submodelAPI.InvokeOperationAsyncInShell(ctx, decodedAASIdentifier, submodelIdentifier, idShortPath, operationRequest)
 	if invokeErr != nil {
 		return response, invokeErr
 	}
@@ -1530,11 +1544,12 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAsyncVa
 		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
 	}
 
-	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
+	decodedAASIdentifier, response, ok := s.verifiedOperationShell(ctx, operation, aasIdentifier, submodelIdentifier)
+	if !ok {
 		return response, nil
 	}
 
-	response, invokeErr := s.submodelAPI.InvokeOperationAsyncValueOnly(ctx, aasIdentifier, submodelIdentifier, idShortPath, operationRequestValueOnly)
+	response, invokeErr := s.submodelAPI.InvokeOperationAsyncValueOnlyInShell(ctx, decodedAASIdentifier, submodelIdentifier, idShortPath, operationRequestValueOnly)
 	if invokeErr != nil {
 		return response, invokeErr
 	}
