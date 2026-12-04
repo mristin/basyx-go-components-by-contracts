@@ -1,0 +1,2 @@
+aas-client3.2[requests]==1.0.0rc1
+aas-core3.2==1.0.0rc3

@@ -54,3 +54,8 @@ logs/
 internal/aasenvironment/integration_tests/testdata_results/
 
 .cache/
+
+# Local artifacts of README.md and the Python examples
+/bin/
+/examples/BaSyxContractsPythonExample/venv/
+__pycache__/
