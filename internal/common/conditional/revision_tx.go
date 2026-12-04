@@ -192,9 +192,42 @@ func takePending(tx *sql.Tx) *pendingTx {
 // Flushed is the outcome of FlushTx. Call Committed after the transaction
 // committed.
 type Flushed struct {
+	ctx       context.Context
 	state     *State
 	evaluated bool
 	writeETag string
+	changed   map[Kind][]string
+}
+
+// Context returns the context of the first write of the transaction.
+func (f *Flushed) Context() context.Context {
+	if f == nil {
+		return nil
+	}
+	return f.ctx
+}
+
+// Changed returns the sorted identifiers of the resources of kind that the
+// transaction changed and that still exist: the ones with a new revision.
+// Deleted resources and writes that changed nothing are not included.
+func (f *Flushed) Changed(kind Kind) []string {
+	if f == nil {
+		return nil
+	}
+	return f.changed[kind]
+}
+
+// ChangedKinds returns the sorted kinds of the resources in Changed.
+func (f *Flushed) ChangedKinds() []Kind {
+	if f == nil {
+		return nil
+	}
+	kinds := make([]Kind, 0, len(f.changed))
+	for kind := range f.changed {
+		kinds = append(kinds, kind)
+	}
+	slices.Sort(kinds)
+	return kinds
 }
 
 // Committed records the outcome in the request state.
@@ -239,7 +272,27 @@ func (p *pendingTx) flush(tx *sql.Tx) (*Flushed, error) {
 	if err = p.writeLocked(tx, locked, revisions); err != nil {
 		return nil, err
 	}
-	return &Flushed{state: p.state, evaluated: evaluate, writeETag: p.writeETag(previous, revisions)}, nil
+	return &Flushed{
+		ctx:       p.ctx,
+		state:     p.state,
+		evaluated: evaluate,
+		writeETag: p.writeETag(previous, revisions),
+		changed:   p.changedResources(),
+	}, nil
+}
+
+// changedResources groups the resources with a new revision by kind.
+func (p *pendingTx) changedResources() map[Kind][]string {
+	changed := map[Kind][]string{}
+	for ref, touch := range p.touches {
+		if touch.needsRevision() {
+			changed[ref.Kind] = append(changed[ref.Kind], ref.Identifier)
+		}
+	}
+	for kind := range changed {
+		slices.Sort(changed[kind])
+	}
+	return changed
 }
 
 func (p *pendingTx) touchesTarget() bool {

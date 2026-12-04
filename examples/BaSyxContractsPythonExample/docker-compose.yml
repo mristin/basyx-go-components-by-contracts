@@ -1,0 +1,86 @@
+# Database, schema setup and server for the contract examples, built from this repository.
+#
+#   docker compose up --build -d                       Submodel Repository on http://localhost:5004
+#   docker compose --profile mcp up --build -d         additionally AAS Environment with MCP on http://localhost:8081
+#
+# The servers reach the delegates of the example scripts on the host as host.docker.internal,
+# so run the scripts with BASYX_EXAMPLE_DELEGATE_HOST=host.docker.internal.
+
+name: basyx-contracts
+
+x-database-connection: &database-connection
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  POSTGRES_DBNAME: basyx
+
+x-delegation: &delegation
+  # host.docker.internal resolves to the host gateway; its address differs between
+  # Docker Engine on Linux (172.17.0.1) and Docker Desktop (192.168.65.x).
+  SMREPO_DELEGATION_TRUSTED_HOSTS: "host.docker.internal:*,172.17.0.1:*,192.168.65.2:*,192.168.65.254:*"
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: basyx
+    # Without jit=off, PostgreSQL compiles every read of an element for about a second.
+    command: ["postgres", "-c", "jit=off"]
+    ports:
+      - "127.0.0.1:${BASYX_EXAMPLE_DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d basyx"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  basyx_configuration:
+    build:
+      context: ../..
+      dockerfile: ./cmd/basyxconfigurationservice/Dockerfile
+    environment:
+      <<: *database-connection
+    depends_on:
+      db:
+        condition: service_healthy
+
+  submodel_repository:
+    build:
+      context: ../..
+      dockerfile: ./cmd/submodelrepositoryservice/Dockerfile
+    environment:
+      <<: [*database-connection, *delegation]
+      SERVER_PORT: "5004"
+    ports:
+      - "127.0.0.1:5004:5004"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      basyx_configuration:
+        condition: service_completed_successfully
+
+  aas_environment:
+    profiles: ["mcp"]
+    build:
+      context: ../..
+      dockerfile: ./cmd/aasenvironmentservice/Dockerfile
+    environment:
+      <<: [*database-connection, *delegation]
+      SERVER_PORT: "8081"
+      MCP_ENABLED: "true"
+      MCP_WRITESENABLED: "true"
+    ports:
+      - "127.0.0.1:8081:8081"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      basyx_configuration:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:

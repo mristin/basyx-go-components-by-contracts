@@ -1,453 +1,278 @@
-![AAS Metamodel](https://img.shields.io/badge/AAS%20metamodel-v3.2-blue)
-![AAS API](https://img.shields.io/badge/AAS%20API-v3.2-blue)
-![AAS Security](https://img.shields.io/badge/AAS%20security-v3.1-blue)
-[![Go Application Tests](https://github.com/eclipse-basyx/basyx-go-components/actions/workflows/go-tests.yml/badge.svg?branch=main)](https://github.com/eclipse-basyx/basyx-go-components/actions/workflows/go-tests.yml?query=branch%3Amain)
-![Docker Pulls](https://img.shields.io/endpoint?url=https%3A%2F%2Fdocker-stats.basyx.org%2Fgo.json)
+# BaSyx Go Components by Contracts
 
-<div align="center">
-  <img src="docu/assets/Logo_Go_light.svg" alt="BaSyx Go Logo" width="400"/>
-</div>
+This is a research fork of [Eclipse BaSyx Go Components](https://github.com/eclipse-basyx/basyx-go-components).
+It adds Design-by-Contract to the Submodel Repository of the Asset Administration Shell (AAS):
 
-# BaSyx Go Components
+* **Preconditions** of an `Operation` are checked before the server delegates the invocation.
+  A violation is the caller's fault: `400 Bad Request`, and the operation is not run.
+* **Postconditions** of an `Operation` are checked after a successful invocation.
+  A violation is a bug of the implementation: `500 Internal Server Error`.
+* **Invariants** of a `Submodel` are checked in the transaction of every write of the submodel.
+  A write after which an invariant would be false is rolled back: `400 Bad Request`.
 
-Welcome to the BaSyx Go project! This guide is designed to help new developers onboard quickly, understand the architecture, and contribute effectively.
+The contracts are qualifiers whose values are expressions of the AAS Query Language.
+The language is extended with `$ov` (the arguments of the operation) and `$old.` (the state at the time of the call).
+[DESIGN.md](DESIGN.md) specifies the contracts completely.
+The [examples](examples/BaSyxContractsPythonExample/README.md) show them in action.
 
-See the [changelog](CHANGELOG.md) for release changes and upgrade considerations.
+## Quick start
 
-> [!NOTE]
-> We also provide a wiki at https://wiki.basyx.org with a extensive user and developer documentation.
+One Docker Compose file builds the server from this repository and starts it together with its database:
 
-## Table of Contents
-
-- [BaSyx Go Components](#basyx-go-components)
-  - [Changelog](CHANGELOG.md)
-  - [Table of Contents](#table-of-contents)
-  - [1. Project Overview](#1-project-overview)
-  - [2. Architecture Overview](#2-architecture-overview)
-  - [3. Setup \& Installation](#3-setup--installation)
-    - [Prerequisites](#prerequisites)
-    - [Steps](#steps)
-  - [4. Environment Variables \& Configuration](#4-environment-variables--configuration)
-    - [Database Initialization](#database-initialization)
-    - [Logging](#logging)
-    - [OpenTelemetry Tracing](#opentelemetry-tracing)
-  - [5. Code Style \& Conventions](#5-code-style--conventions)
-  - [6. Module Structure](#6-module-structure)
-  - [7. Common Workflows](#7-common-workflows)
-    - [Build \& Run](#build--run)
-    - [Test](#test)
-    - [Lint](#lint)
-  - [8. API Usage](#8-api-usage)
-  - [9. Contribution Guidelines](#9-contribution-guidelines)
-  - [10. Repository Automation](#10-repository-automation)
-    - [Create a Release](#create-a-release)
-  - [11. Security \& Supply Chain Verification](#11-security--supply-chain-verification)
-  - [12. Troubleshooting \& Error Reference](#12-troubleshooting--error-reference)
-  - [13. Glossary of Terms \& Abbreviations](#13-glossary-of-terms--abbreviations)
-  - [Database Schema](#database-schema)
-  - [Frequently Asked Questions](#frequently-asked-questions)
-  - [Further Reading](#further-reading)
-
----
-
-## 1. Project Overview
-
-BaSyx Go Components is an open-source implementation of the Eclipse BaSyx framework in Go, providing Asset Administration Shell (AAS) API components like registries, repositories, and more. The project is modular, scalable, and designed for industrial digital twin scenarios.
-
-## 2. Architecture Overview
-
-The project is composed of DB-backed microservices for AAS and Submodel registries, AAS and Submodel repositories, AAS Environment, Discovery, Digital Twin Registry, AASX file server, Concept Description Repository, Company Lookup, and DPP API. The BaSyx Configuration Service initializes and migrates the PostgreSQL schema, and `historyevidenceverifier` supports operational history-evidence checks. Security is enforced via OIDC and ABAC middleware. See [docu/developer/security_architecture.md](docu/developer/security_architecture.md) for a detailed flow and architecture diagram.
-
-## 3. Setup & Installation
-
-### Prerequisites
-
-- Go >= 1.27.4
-- Docker & Docker Compose
-- PostgreSQL 16 or newer (for local development)
-
-### Steps
-
-1. Clone the repository:
-     ```sh
-     git clone https://github.com/eclipse-basyx/basyx-go-components.git
-     cd basyx-go-components
-     ```
-2. Install dependencies:
-     ```sh
-     go mod tidy
-     ```
-3. Start services (example):
-     ```sh
-     go run ./cmd/basyxconfigurationservice/main.go -config ./cmd/basyxconfigurationservice/config.yaml -databaseSchema ./database/base.sql -customPatchPath ./database/patches
-     go run ./cmd/submodelrepositoryservice/main.go -config ./cmd/submodelrepositoryservice/config.yaml
-     ```
-4. Run integration tests:
-     ```sh
-     go test -v ./internal/submodelrepository/integration_tests
-     ```
-5. Use Docker Compose for multi-service setup:
-     ```sh
-     docker compose -f examples/BaSyxMinimalExample/docker-compose.yml up
-     ```
-   To run BaSyx with distinct PostgreSQL writer and streaming-standby reader
-   endpoints, see the [PostgreSQL read replica
-   example](examples/BaSyxReadReplicaExample/README.md).
-   To edit sample Submodels and see their changes in a CloudEvents feed, try
-   the [Event Feed example](examples/BaSyxEventFeedExample/README.md).
-
-## 4. Environment Variables & Configuration
-
-### Database Initialization
-
-DB-backed BaSyx services expect the shared PostgreSQL schema to be initialized before startup. Run `basyxconfigurationservice` once against the target database before starting repository, registry, discovery, or environment services. The configuration service loads `database/base.sql`, applies versioned patches from `database/patches`, and records the schema version and schema state in `basyxsystem`. Runtime services validate that the schema state is `clean` and that the version matches during startup; they fail fast if the configuration service has not completed successfully. If a schema patch fails during execution, the database is marked `dirty` until the configuration service completes a compatible patch run successfully.
-
-For operator-facing setup guidance, see the [BaSyx wiki](https://wiki.basyx.org)
-
-The `basyxconfigurationservice` image should use the same BaSyx version or build revision as the DB-backed runtime components in the same setup. This is especially important when using mutable image tags. The `latest` tag tracks the newest release, and the `SNAPSHOT` tag tracks the current main-branch snapshot; both tags may point to different image digests over time. For reproducible deployments, pin a concrete version tag, commit/SNAPSHOT tag, or image digest instead.
-
-If a setup uses mutable tags and pulls images on every start or restart, include `basyxconfigurationservice` in the deployment and run it before the DB-backed components. Otherwise a freshly pulled runtime component may expect a newer schema version than the database currently contains, causing startup validation to fail.
-
-### Logging
-
-All commands support `logging.format` (`text` or `json`) and `logging.level`
-(`debug`, `info`, `warn`, or `error`), with `LOGGING_FORMAT` and
-`LOGGING_LEVEL` environment overrides. Diagnostic records are written to
-stderr. See the [logging guide](docu/admin/logging.md) for the output contract
-and Docker, Kubernetes, systemd, and Loki collection guidance.
-
-### OpenTelemetry Tracing
-
-All HTTP services support optional environment-driven OpenTelemetry tracing,
-W3C context extraction, delegated-operation propagation, and structured-log
-correlation. Tracing is disabled by default. See the [telemetry
-guide](docu/admin/telemetry.md) for configuration and the [observability
-example](examples/BaSyxObservabilityExample/README.md) for a Collector, Tempo,
-Alloy, Loki, and Grafana setup.
-
-Configuration is managed via YAML files in `cmd/<service>/config.yaml` and environment variables. Key variables include database connection settings (see [docu/admin/errors.md](docu/admin/errors.md) for troubleshooting):
-
-```yaml
-logging:
-    format: text
-    level: info
-
-server:
-    readHeaderTimeoutSeconds: 15
-    readTimeoutSeconds: 300
-    writeTimeoutSeconds: 300
-    idleTimeoutSeconds: 60
-    shutdownTimeoutSeconds: 10
-    pagination:
-        defaultLimit: 100
-        maxLimit: 1000
-    conditionalRequests:
-        # Answer 428 to writes of existing resources without If-Match.
-        requireIfMatch: false
-
-postgres:
-    # Either set dsn or the individual connection fields below. Do not mix them.
-    # dsn: postgres://user:password@db:5432/basyx?sslmode=require
-    host: localhost
-    port: 5432
-    user: postgres
-    password: postgres
-    dbname: basyx
-    sslmode: disable
-    sslcert: ""
-    sslkey: ""
-    sslrootcert: ""
-    connectTimeoutSeconds: 0
-    applicationName: ""
-    fallbackApplicationName: ""
-    searchPath: ""
-    options: ""
-    timezone: ""
-    maxOpenConnections: 50
-    maxIdleConnections: 25
-    connMaxLifetimeMinutes: 5
-    connMaxIdleTimeMinutes: 0
-
-    # Optional read-only endpoint for eligible reads in PostgreSQL-backed HTTP services.
-    # Omit this block to reuse the writer pool.
-    # reader:
-    #     host: postgres-reader
-    #     port: 5432
-    #     user: postgres
-    #     password: postgres
-    #     dbname: basyx
-    #     sslmode: require
-    #     maxOpenConnections: 50
-    #     maxIdleConnections: 25
-    #     connMaxLifetimeMinutes: 5
-    #     connMaxIdleTimeMinutes: 0
+```bash
+cd examples/BaSyxContractsPythonExample
+docker compose up --build -d
 ```
 
-Or via `.env`:
+The Submodel Repository then listens on <http://localhost:5004>.
+Section [Docker Compose](#docker-compose) at the end describes it in detail.
+The sections before it show the individual steps, for when you want to change and run the server yourself.
 
-```env
-SERVER_READ_HEADER_TIMEOUT_SECONDS=15
-SERVER_READ_TIMEOUT_SECONDS=300
-SERVER_WRITE_TIMEOUT_SECONDS=300
-SERVER_IDLE_TIMEOUT_SECONDS=60
-SERVER_SHUTDOWN_TIMEOUT_SECONDS=10
-SERVER_PAGINATION_DEFAULT_LIMIT=100
-SERVER_PAGINATION_MAX_LIMIT=1000
-SERVER_CONDITIONALREQUESTS_REQUIREIFMATCH=false
+## Prerequisites
 
-# Either set POSTGRES_DSN or the individual connection variables below. Do not mix them.
-# POSTGRES_DSN=postgres://user:password@db:5432/basyx?sslmode=require
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
-POSTGRES_DBNAME=basyx
-POSTGRES_SSLMODE=disable
-POSTGRES_SSLCERT=
-POSTGRES_SSLKEY=
-POSTGRES_SSLROOTCERT=
-POSTGRES_CONNECTTIMEOUTSECONDS=0
-POSTGRES_APPLICATIONNAME=
-POSTGRES_FALLBACKAPPLICATIONNAME=
-POSTGRES_SEARCHPATH=
-POSTGRES_OPTIONS=
-POSTGRES_TIMEZONE=
-POSTGRES_MAXOPENCONNECTIONS=50
-POSTGRES_MAXIDLECONNECTIONS=25
-POSTGRES_CONNMAXLIFETIMEMINUTES=5
-POSTGRES_CONNMAXIDLETIMEMINUTES=0
+* Go 1.27.4 or newer
+* Docker, for the PostgreSQL database
+* Python 3.10 or newer, for the examples
 
-# Optional reader connection. Set either POSTGRES_READER_DSN or the individual
-# reader connection variables. Omit all reader variables to reuse the writer.
-# POSTGRES_READER_DSN=postgres://user:password@postgres-reader:5432/basyx?sslmode=require
-# POSTGRES_READER_HOST=postgres-reader
-# POSTGRES_READER_PORT=5432
-# POSTGRES_READER_USER=postgres
-# POSTGRES_READER_PASSWORD=postgres
-# POSTGRES_READER_DBNAME=basyx
-# POSTGRES_READER_SSLMODE=require
-# POSTGRES_READER_SSLCERT=
-# POSTGRES_READER_SSLKEY=
-# POSTGRES_READER_SSLROOTCERT=
-# POSTGRES_READER_CONNECTTIMEOUTSECONDS=10
-# POSTGRES_READER_APPLICATIONNAME=
-# POSTGRES_READER_FALLBACKAPPLICATIONNAME=
-# POSTGRES_READER_SEARCHPATH=
-# POSTGRES_READER_OPTIONS=
-# POSTGRES_READER_TIMEZONE=
-# POSTGRES_READER_MAXOPENCONNECTIONS=50
-# POSTGRES_READER_MAXIDLECONNECTIONS=25
-# POSTGRES_READER_CONNMAXLIFETIMEMINUTES=5
-# POSTGRES_READER_CONNMAXIDLETIMEMINUTES=0
+## 1. Start the database
+
+```bash
+docker run -d --name basyx-contracts-db \
+  -e POSTGRES_USER=postgres \
+  -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=basyx \
+  -p 127.0.0.1:5432:5432 \
+  postgres:18 -c jit=off
 ```
 
-All HTTP timeout values are in seconds and must be greater than zero. The legacy Viper-derived names such as `SERVER_READTIMEOUTSECONDS` still work; readable aliases with underscores and `BASYX_` prefixes, such as `BASYX_SERVER_READ_TIMEOUT_SECONDS`, are also supported.
+Keep `-c jit=off`.
+With JIT compilation, PostgreSQL spends about a second compiling every read of a submodel element, which makes every request slow.
 
-`server.pagination.defaultLimit` is the page size used when a request omits `limit`, and `server.pagination.maxLimit` is the largest accepted `limit`. Both apply to every paginated endpoint of every service, including the Event Feed. A larger `limit` is rejected with HTTP 400 instead of being clamped. Both values must be greater than zero, `maxLimit` must not be smaller than `defaultLimit`, and `maxLimit` must not exceed `2147483646`. The former `eventing.feed.maxPageSize` setting has been removed; the Event Feed uses these values.
+Check that the database is up:
 
-All services support HTTP conditional requests with `ETag`, `If-Match` and `If-None-Match`. `server.conditionalRequests.requireIfMatch` makes `If-Match` mandatory for writes to existing resources, which are then answered with HTTP 428 when it is missing. See [Conditional requests](docu/user/conditional_requests.md).
-
-PostgreSQL pool limits apply to every service process or Kubernetes pod. Size the deployment so that the sum of `maxOpenConnections` across all replicas and database-backed services stays below PostgreSQL's usable connection budget, with capacity reserved for administration and migrations. The defaults are 50 open connections, 25 idle connections, and a five-minute connection lifetime. Zero uses the common default for these three values; when the default idle limit would exceed an explicitly smaller open limit, it is capped at the open limit. `connMaxIdleTimeMinutes: 0` disables idle-time recycling. An explicitly configured idle limit greater than the open limit is rejected during startup.
-
-All PostgreSQL-backed HTTP services support an optional `postgres.reader` connection with independent pool limits. Eligible repository, registry, discovery, company lookup, DPP, and AASX file reads use this endpoint, including the corresponding APIs hosted by the AAS Environment. Mutations, transaction work, schema checks, asynchronous jobs, authorization policy storage, upload staging, and reads that guard mutations remain on the writer. The Configuration Service and the history evidence command-line tooling are writer-only because they perform schema or mixed administrative work. Reader results are eventually consistent and can lag behind a successful write. Replica lag also applies to deletions and authorization-relevant attribute changes, so a reader may briefly return the preceding resource state; deployments requiring immediate revocation must keep affected reads on the writer or use replication guarantees that meet the required revocation window. Configuring a reader is an explicit acceptance of that behavior: startup fails when the configured reader is unavailable, and requests are not silently rerouted to the writer. Account for the writer and reader limits separately when calculating the total PostgreSQL connection budget.
-
-Binary uploads and AASX package expansion are bounded independently:
-
-```yaml
-general:
-    uploadMaxSizeBytes: 134217728
-    aasxMaxPartCount: 10000
-    aasxMaxOPCMetadataSizeBytes: 16777216
-    aasxMaxPartExpandedSizeBytes: 134217728
-    aasxMaxTotalExpandedSizeBytes: 536870912
-    aasxMaxThumbnailSizeBytes: 16777216
+```bash
+docker exec basyx-contracts-db pg_isready -U postgres -d basyx
 ```
 
-`uploadMaxSizeBytes` limits the uploaded file content for AASX packages, File element attachments, and thumbnails. Multipart metadata and framing use a separate bounded allowance, so a file whose content exactly matches the configured limit is accepted. The default 128 MiB file limit therefore accommodates common 50 MiB PDF attachments. The AASX limits constrain entry count, expanded OPC metadata, each expanded part, all expanded payload parts combined, and thumbnails respectively. The 512 MiB total expansion default allows a package to contain multiple large payload parts while the 128 MiB per-part limit continues to bound any single expanded file. All limits must be positive, and the total expanded limit must be greater than or equal to the per-part limit, which must be greater than or equal to the thumbnail limit.
+Stop and start it later with `docker stop basyx-contracts-db` and `docker start basyx-contracts-db`.
+To throw all data away, remove it with `docker rm -f basyx-contracts-db` and start over.
 
-The Submodel Repository's `general.delegatedOperationResponseMaxSizeBytes` limits the JSON response read from a delegated Operation, for both synchronous and asynchronous invocation. Its default is 1 MiB (1048576 bytes). Set a positive byte count in the service configuration or via `GENERAL_DELEGATEDOPERATIONRESPONSEMAXSIZEBYTES` to allow larger results. The repository buffers the delegated response in memory, so choose a limit appropriate for the deployment. This setting does not affect File element attachment downloads.
+## 2. Compile
 
-AASX request bodies and generated specification parts use transaction-scoped PostgreSQL large objects for seekable staging; no writable local temporary directory is required. Package parts, attachments, thumbnails, and generated AASX output are streamed. The parsed AAS object model remains in memory because the current AAS SDK requires an in-memory model representation.
+From the root of the repository:
 
-- `POST /upload`
-- `POST /upload-async`
-- `PUT /shells/{aasIdentifier}/asset-information/thumbnail`
-- `PUT /shells/{aasIdentifier}/submodels/{submodelIdentifier}/submodel-elements/{idShortPath}/attachment`
-- `PUT /submodels/{submodelIdentifier}/submodel-elements/{idShortPath}/attachment`
-
-For `aasenvironmentservice`, startup preconfiguration can import AAS files automatically:
-
-```yaml
-general:
-    aasPreconfigPaths:
-        - ./examples/BaSyxMinimalExample/aas
-        - ./myDevice.aasx
+```bash
+go build -o bin/ ./cmd/basyxconfigurationservice ./cmd/submodelrepositoryservice ./cmd/aasenvironmentservice
 ```
 
-Or via environment variable:
+This produces three programs in `bin/`:
 
-```env
-GENERAL_AAS_PRECONFIG_PATHS=./examples/BaSyxMinimalExample/aas,./myDevice.aasx
+| Program                     | Purpose                                                                                                   |
+|-----------------------------|-----------------------------------------------------------------------------------------------------------|
+| `basyxconfigurationservice` | Creates the database schema and applies its patches, then exits                                           |
+| `submodelrepositoryservice` | The Submodel Repository, with the contracts                                                               |
+| `aasenvironmentservice`     | Optional: AAS Repository, Submodel Repository and more in one server, with an MCP endpoint for AI agents |
+
+## 3. Initialize the database schema
+
+```bash
+POSTGRES_HOST=localhost POSTGRES_PORT=5432 \
+POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres POSTGRES_DBNAME=basyx \
+bin/basyxconfigurationservice \
+  -databaseSchema database/base.sql \
+  -customPatchPath database/patches
 ```
 
-Each configured source can be a file or directory. Directories are scanned recursively for `.aasx`, `.json`, and `.xml` files.
+It ends with `BaSyx configuration completed successfully`.
+It is safe to run it again: it only applies the patches that are missing.
+Run it again after pulling changes that add a patch under `database/patches/`.
 
-Upload and startup preconfiguration use the AAS 3.2 parsing stack. For backward compatibility, XML payloads with lower or equal AAS v3 namespace versions (for example `https://admin-shell.io/aas/3/0`) are adapted to the current namespace before parsing, and a warning is logged.
+## 4. Start the server
 
-## 5. Code Style & Conventions
+```bash
+SMREPO_DELEGATION_TRUSTED_HOSTS='127.0.0.1:*,localhost:*' \
+bin/submodelrepositoryservice -config cmd/submodelrepositoryservice/config.yaml
+```
 
-- Use Go modules (`go.mod`) for dependency management
-- Follow GoDoc conventions ([godoc_tips.md](docu/developer/godoc_tips.md))
-- Run the linter before submitting PRs:
-    ```sh
-    bash scripts/lint.sh
-    ```
-- Use `//nolint:<linter>` comments sparingly and explain why
-- Auto-generated model files may not conform to all linter rules
+The server listens on <http://localhost:5004>.
+Check it:
 
-## 6. Module Structure
+```bash
+curl http://localhost:5004/submodels
+```
 
-- `cmd/` - Service entry points, configs, Dockerfiles
-- `cmd/*/openapi.yaml` - Service OpenAPI specifications and API contracts
-- `internal/` - Core business logic, persistence, integration tests
-- `pkg/` - Generated Go server stubs and reusable service packages
-- `examples/` - Minimal working examples, Docker Compose setups
-- `docu/` - Documentation organized by reader; start with the [documentation index](docu/README.md)
-- `docu/developer/database/` - Database schema documentation, including `basyxconfigurationservice` schema-version and clean/dirty state behavior
+The Swagger UI is at <http://localhost:5004/swagger>.
+The OpenAPI specification is at <http://localhost:5004/api-docs/openapi.yaml>.
 
-See [structure.md](docu/developer/structure.md) and related files for details on each module.
+### Connect the server to the database
 
-## 7. Common Workflows
+The connection is configured in `cmd/submodelrepositoryservice/config.yaml`, section `postgres`.
+Its defaults (`localhost:5432`, user `postgres`, password `postgres`, database `basyx`) match the container of step 1.
 
-### Build & Run
+Every setting can be overridden with an environment variable: the path in upper case, with `_` for `.`.
+For example, to use another database:
 
-- Build and run services:
-    ```sh
-    go run ./cmd/<service>/main.go -config ./cmd/<service>/config.yaml
-    ```
-- Use VSCode launch scripts in `.vscode/launch.json` for debugging
+```bash
+POSTGRES_HOST=db.example.com POSTGRES_PORT=5432 \
+POSTGRES_USER=alice POSTGRES_PASSWORD=secret POSTGRES_DBNAME=experiments \
+SMREPO_DELEGATION_TRUSTED_HOSTS='127.0.0.1:*' \
+bin/submodelrepositoryservice -config cmd/submodelrepositoryservice/config.yaml
+```
 
-### Test
+Initialize every new database with step 3 first, using the same variables.
 
-- Run all Go package tests:
-    ```sh
-    go test -v ./...
-    ```
-- Run integration tests for a component:
-    ```sh
-    go test -v ./internal/<component>/integration_tests
-    ```
+Settings that matter for experiments:
 
-### Lint
+| Setting                            | Environment variable               | Default | Meaning                                                                                                |
+|------------------------------------|------------------------------------|---------|--------------------------------------------------------------------------------------------------------|
+| `server.port`                      | `SERVER_PORT`                      | `5004`  | Port of the server                                                                                     |
+| `contracts.enabled`                | `CONTRACTS_ENABLED`                | `true`  | Check pre- and postconditions and invariants                                                           |
+| `contracts.maxExpandedComparisons` | `CONTRACTS_MAXEXPANDEDCOMPARISONS` | `10000` | Upper bound on the comparisons when wildcards over lists are expanded                                  |
+| `logging.level`                    | `LOGGING_LEVEL`                    | `info`  | `debug` logs more                                                                                      |
+| –                                  | `SMREPO_DELEGATION_TRUSTED_HOSTS`  | empty   | Comma-separated `host:port` (port may be `*`) to which operations may be delegated; empty means none |
 
-- Run linter:
-    ```sh
-    bash scripts/lint.sh
-    ```
+### Delegated operations
 
-## 8. API Usage
+The server does not implement operations itself.
+It forwards every invocation to the URL in the operation's qualifier of type `invocationDelegation`.
+It posts the input and in-output arguments as a JSON array of `OperationVariable`s.
+It expects an `OperationResult`, or an array of output `OperationVariable`s, back.
+For security, it only calls hosts listed in `SMREPO_DELEGATION_TRUSTED_HOSTS`.
+The examples start such delegates on `127.0.0.1`.
 
-- OpenAPI specs are in `cmd/<service>/openapi.yaml`
-- Use generated server stubs and reusable API packages in `pkg/`
-- Example endpoint: `/submodels/{id}/submodel-elements/{idShort}/attachment`
-- AAS environment import endpoint: `/upload` (multipart/form-data with file part `file`). The import is all-or-nothing: every resource of the file is stored, or none is.
-- Asynchronous AAS environment import: `/upload-async` accepts the same payload and returns an operation handle; poll `/upload-async/status/{handleId}` and read `/upload-async/result/{handleId}`, as for the AASX File Server's `/packages-async`.
-- Environment upload and serialization support ABAC `IDENTIFIABLE` grants for AAS, Submodels, and ConceptDescriptions. Grants stay within their object type; exports include only visible objects and filtered elements. See [environment authorization](docu/developer/security_architecture.md#environment-upload-and-serialization) for selection, binary content, and import behavior.
-- Supported upload media types: `application/aasx+xml`, `application/aasx+json`, `application/asset-administration-shell+xml`, `application/asset-administration-shell+json`, `application/json`, `application/xml`, `text/xml`
-- Query fragment filters use existential parent-level evaluation by default. Set `"$match": true` explicitly when a request filter must be evaluated against the current fragment row. See the [query language guide](docu/developer/query_language/architecture.md#explicit-row-local-fragment-matching).
-- Query and security fragment filters cannot target the mandatory `$sm#id` or the `idShort` of a named submodel element. Explicit element `idShort` filters are permitted for direct list members; the general `$sme#idShort` filter applies only to those members. Update existing security policies containing prohibited fragments before loading them.
-- AAS v3.2 history and recent changes: [user guide](docu/user/aas_api_v3_2.md) and [runtime notes](docu/developer/aas_v3_2_runtime.md)
-- See [structure_cmd.md](docu/developer/structure_cmd.md) for details
+## 5. Run the examples
 
-## 9. Contribution Guidelines
+```bash
+cd examples/BaSyxContractsPythonExample
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/python operation_01_drive_set_target_speed.py
+```
 
-- Fork the repository and create a feature branch
-- Write clear commit messages and PR descriptions
-- Add/update GoDoc comments for all exported code
-- Run tests and linter before submitting
-- Cover new features with integration tests
-- Document public APIs in OpenAPI YAML files
-- Add a changelog fragment for every notable user-visible or security-related
-  change. Open a draft PR to obtain its number, install the CI version with
-  `go install github.com/miniscruff/changie@v1.26.0`, then run `changie new`.
-- Do not edit `CHANGELOG.md` directly. It is generated from the reviewed files
-  under `.changes/` during a release.
+Thirteen scripts cover operations with valid and invalid arguments, buggy implementations, asynchronous invocations and invariants of submodels.
+See [their README](examples/BaSyxContractsPythonExample/README.md).
 
-## 10. Repository Automation
+## Experiments with AI agents
 
-- CI/CD pipelines run tests and linter on each PR
-- Ensure your local environment matches CI versions (see [linter.md](docu/developer/linter.md))
-- Use provided tasks in VSCode or CLI for build/test/lint automation
+The AAS Environment serves the same Submodel Repository, with the same contracts.
+It also serves an [MCP endpoint](docu/mcp/README.md), through which agents such as Claude Code or Codex read and change the submodels:
 
-### Create a Release
+```bash
+SERVER_PORT=8081 \
+POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres POSTGRES_DBNAME=basyx \
+MCP_ENABLED=true MCP_WRITESENABLED=true \
+SMREPO_DELEGATION_TRUSTED_HOSTS='127.0.0.1:*,localhost:*' \
+bin/aasenvironmentservice -config cmd/aasenvironmentservice/config.yaml
+```
 
-1. Open **Actions → Release → Run workflow**.
-2. Enter a new tag such as `v1.0.10`.
+```bash
+claude mcp add --transport http basyx http://localhost:8081/mcp
+```
 
-The workflow batches the reviewed Changie fragments, commits the generated
-changelog to the current default branch, creates an annotated tag and a draft
-GitHub release, and starts the Docker/SBOM build and vulnerability scan. The
-draft is published automatically only after every release image is built,
-signed, attested, and its SBOM assets are attached. Rerunning the same version
-reconciles incomplete work without creating another release. Repository Actions
-must have permission to push the generated release commit to the default branch.
+The REST API is on the same port, so the examples run against it as well:
 
-## 11. Security & Supply Chain Verification
+```bash
+BASYX_SUBMODEL_REPOSITORY_URL=http://localhost:8081 venv/bin/python invariant_01_stock_never_negative.py
+```
 
-- Security reporting policy: [Eclipse BaSyx SECURITY.md](https://github.com/eclipse-basyx/.github/blob/main/SECURITY.md)
-- Supply-chain trust model, signing, attestations, and SBOM verification: [docu/security/SUPPLY_CHAIN_SECURITY.md](docu/security/SUPPLY_CHAIN_SECURITY.md)
-- Security guides for administrators and API users: [docu/security/README.md](docu/security/README.md)
-- Runtime security architecture (OIDC + ABAC): [docu/developer/security_architecture.md](docu/developer/security_architecture.md)
+A write of an agent that violates an invariant fails with a tool error that names the invariant.
+For example: `MCP-DISPATCH-HTTP400: Bad Request: SMREPO-INVARIANT-VIOLATED Invariant 1 'Inv_ReservedNotNegative' of Submodel '…' violated: …`.
+The MCP endpoint has no tool to invoke operations; the agent can call them over the REST API.
 
-Release and snapshot images are signed with Cosign keyless identity and include provenance and SBOM attestations. For full verification commands, see [docu/security/SUPPLY_CHAIN_SECURITY.md](docu/security/SUPPLY_CHAIN_SECURITY.md).
+The endpoint has no authentication and allows writes.
+Run it only on your own machine.
 
-## 12. Troubleshooting & Error Reference
+## Error codes
 
-- See [docu/admin/errors.md](docu/admin/errors.md) for common error scenarios and solutions
-- For security and authorization, see [docu/security/REGISTRY_SECURITY.md](docu/security/REGISTRY_SECURITY.md)
+| Situation                                 | HTTP | Code                           |
+|-------------------------------------------|------|--------------------------------|
+| A precondition is false                   | 400  | `SMREPO-CONTRACT-PREVIOLATED`  |
+| A postcondition is false                  | 500  | `SMREPO-CONTRACT-POSTVIOLATED` |
+| An invariant is false after a write       | 400  | `SMREPO-INVARIANT-VIOLATED`    |
+| A contract is malformed (on write)        | 400  | `SMREPO-CONTRACT-INVALID`      |
+| A contract is valid but not supported yet | 500  | `SMREPO-CONTRACT-UNSUPPORTED`  |
 
-## 13. Glossary of Terms & Abbreviations
+The code is at the start of the message text in the `Result` body.
+[DESIGN.md](DESIGN.md), sections 5 and 7.7, lists all of them.
 
-- **AAS**: Asset Administration Shell – digital representation of assets
-- **Submodel**: Modular part of an AAS
-- **SME**: Submodel Element
-- **OIDC**: OpenID Connect – authentication protocol
-- **ABAC**: Attribute-Based Access Control
-- **OpenAPI**: Specification for RESTful APIs
+## Where the code is
 
----
+| Path                                                             | Content                                                       |
+|------------------------------------------------------------------|---------------------------------------------------------------|
+| `internal/submodelrepository/contracts/`                         | Parsing, validation and evaluation of contracts and invariants |
+| `internal/submodelrepository/api/operation_contracts.go`         | Checks around the delegation of an invocation                 |
+| `internal/submodelrepository/api/operation_delegation.go`        | The delegation itself                                          |
+| `internal/submodelrepository/persistence/submodel_invariants.go` | Invariant check in the write transaction                      |
+| `internal/common/conditional/commit_checks.go`                   | Hook that runs the invariant check before every commit        |
+| `internal/common/model/grammar/`                                 | The AAS Query Language and its translation to SQL             |
+| `database/patches/`                                              | Schema changes                                                |
 
-For further details, see the [docs folder](docu), the [BaSyx wiki](https://wiki.basyx.org), and links above. If you encounter issues, please open an issue on GitHub or consult the [error documentation](docu/admin/errors.md).
+## Tests
 
-## Database Schema
+Unit tests:
 
-See [docu/developer/database/](docu/developer/database/) and [sql_examples](sql_examples/) for details on tables, relationships, and large object handling.
+```bash
+go test ./internal/submodelrepository/contracts/... ./internal/common \
+  ./internal/common/conditional/... ./internal/common/model/grammar/...
+```
 
-## Frequently Asked Questions
+Integration tests start their own database and servers with Docker Compose and take several minutes:
 
-**Q: How do I add a new component?**
+```bash
+go clean -testcache
+go test -v ./internal/submodelrepository/integration_tests
+```
 
-- Add main.go in `cmd/<COMPONENT_NAME>/main.go`
-- Implement the logic in `internal/<COMPONENT_NAME>/`
-- Save and use OpenAPI specs in `cmd/<COMPONENT_NAME>/openapi.yaml`
-- Add tests in `internal/<COMPONENT_NAME>/integration_tests/`
+The contracts are tested in `operation_contracts_integration_test.go` and `submodel_invariants_integration_test.go`.
 
-**Q: How do I handle file attachments?**
+## Docker Compose
 
-- Use the standardized File SME attachment and asset-information thumbnail endpoints.
-- Internal uploads store `/aasx/files/<opaque-token>/<safe-filename>` in the model. This is an AASX package-part path, not a new HTTP endpoint.
-- See the repository integration tests for upload/download examples.
+[`examples/BaSyxContractsPythonExample/docker-compose.yml`](examples/BaSyxContractsPythonExample/docker-compose.yml) does steps 1 to 4 in one go.
+It builds the images from your working copy, so it always runs your current code.
 
-**Q: Where do I find API documentation?**
+```bash
+cd examples/BaSyxContractsPythonExample
+docker compose up --build -d
+```
 
-- OpenAPI YAML files in `cmd/*/openapi.yaml`
-- GoDoc for package-level documentation
+It starts:
 
-## Further Reading
+| Service               | Address                 | Purpose                                                      |
+|-----------------------|-------------------------|--------------------------------------------------------------|
+| `db`                  | `localhost:5432`        | PostgreSQL with `jit=off`; user, password and database as in step 1 |
+| `basyx_configuration` | –                       | Initializes the schema, then exits                           |
+| `submodel_repository` | <http://localhost:5004> | The Submodel Repository                                      |
+| `aas_environment`     | <http://localhost:8081> | Only with `--profile mcp`: the AAS Environment with MCP       |
 
-- [Eclipse BaSyx Documentation](https://www.eclipse.org/basyx/)
-- [IDTA AAS Specification](https://industrialdigitaltwin.org/en/content-hub/aasspecifications)
+To include the AAS Environment with its MCP endpoint:
 
----
+```bash
+docker compose --profile mcp up --build -d
+```
 
-For any questions, open an issue or contact the maintainers.
+The servers run in containers, while the example scripts and their delegates run on your machine.
+The containers reach your machine as `host.docker.internal`, so tell the scripts to announce their delegates under that name:
+
+```bash
+export BASYX_EXAMPLE_DELEGATE_HOST=host.docker.internal
+venv/bin/python operation_01_drive_set_target_speed.py
+```
+
+If a local PostgreSQL already uses port 5432, start with `BASYX_EXAMPLE_DB_PORT=55432 docker compose up --build -d`.
+
+Useful commands:
+
+| Command                                        | Effect                                                   |
+|------------------------------------------------|----------------------------------------------------------|
+| `docker compose logs -f submodel_repository`   | Follow the server log                                    |
+| `docker compose up --build -d`                 | Rebuild and restart after you changed the code           |
+| `docker compose --profile mcp down`            | Stop everything, keep the data                           |
+| `docker compose --profile mcp down -v`         | Stop everything and delete the data                      |
+
+## Known issues
+
+* See [DESIGN.md](DESIGN.md), sections 9 and 11, for the known limitations and open questions.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

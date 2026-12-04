@@ -294,7 +294,18 @@ type Config struct {
 	Swagger  SwaggerConfig  `mapstructure:"swagger" yaml:"swagger"`   // Swagger/OpenAPI documentation configuration
 	History  HistoryConfig  `mapstructure:"history" yaml:"history"`   // History/audit behavior
 	Eventing EventingConfig `mapstructure:"eventing" yaml:"eventing"` // Experimental eventing
+
+	Contracts ContractsConfig `mapstructure:"contracts" yaml:"contracts"` // Pre- and postconditions of delegated Operations
 }
+
+// ContractsConfig controls the checking of Operation pre- and postconditions.
+type ContractsConfig struct {
+	Enabled                bool `mapstructure:"enabled" yaml:"enabled" json:"enabled"`                                              // Check contracts on invocation
+	MaxExpandedComparisons int  `mapstructure:"maxExpandedComparisons" yaml:"maxExpandedComparisons" json:"maxExpandedComparisons"` // Comparisons one phase may expand to before it cannot be evaluated
+}
+
+// DefaultContractsMaxExpandedComparisons bounds the comparisons of one contract phase.
+const DefaultContractsMaxExpandedComparisons = 10000
 
 // JWSConfig contains JSON Web Signature configuration parameters.
 type JWSConfig struct {
@@ -575,6 +586,9 @@ func LoadConfig(configPath string) (*Config, error) {
 	}
 	if err = validateABACConfig(cfg); err != nil {
 		return nil, err
+	}
+	if cfg.Contracts.MaxExpandedComparisons <= 0 {
+		return nil, fmt.Errorf("CONFIG-CONTRACTS-MAXEXPANDED contracts.maxExpandedComparisons must be greater than 0")
 	}
 	applyReBACEnvOverrides(cfg)
 	if err = validateReBACConfig(cfg); err != nil {
@@ -1427,6 +1441,8 @@ func setDefaults(v *viper.Viper) {
 
 	// General defaults
 	v.SetDefault("general.enableImplicitCasts", true)
+	v.SetDefault("contracts.enabled", true)
+	v.SetDefault("contracts.maxExpandedComparisons", DefaultContractsMaxExpandedComparisons)
 	v.SetDefault("general.enableDescriptorDebug", false)
 	v.SetDefault("general.discoveryIntegration", false)
 	v.SetDefault("general.enableCustomMiddlewareHeaderInjection", false)

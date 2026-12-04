@@ -26,13 +26,21 @@
 package persistence
 
 import (
+	"context"
+	"database/sql"
 	"os"
 	"testing"
 
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 )
 
+// TestMain also registers a commit check that accepts every write. The sqlmock
+// tests build SubmodelDatabase without its constructor and expect exact SQL,
+// so the invariant check of the constructor would refuse or break them. The
+// invariant check has its own tests.
 func TestMain(m *testing.M) {
+	conditional.RegisterCommitCheck(conditional.KindSubmodel, func(context.Context, *sql.Tx, []string) error { return nil })
 	history.Configure(history.Config{
 		Mode:              history.ModeAPI,
 		Immutability:      history.ImmutabilityNone,

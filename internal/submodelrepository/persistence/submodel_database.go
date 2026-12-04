@@ -102,12 +102,30 @@ func NewSubmodelDatabaseFromPools(writer *sql.DB, reader *sql.DB, privateKey *rs
 		return nil, common.NewErrBadRequest("SMREPO-NEWFROMDB-INVALIDMODE " + err.Error())
 	}
 
-	return &SubmodelDatabase{
+	database := &SubmodelDatabase{
 		db:               writer,
 		readerDB:         reader,
 		privateKey:       privateKey,
 		verificationMode: verificationMode,
-	}, nil
+	}
+	database.registerInvariantCheck()
+	return database, nil
+}
+
+// WriterDB returns the writer pool. Reads that must see a write committed
+// just before, such as the postconditions of a delegated Operation, use it.
+func (s *SubmodelDatabase) WriterDB() *sql.DB {
+	return s.db
+}
+
+// ReaderDB returns the read pool, which may be a lagging replica.
+func (s *SubmodelDatabase) ReaderDB() *sql.DB {
+	return s.readerDB
+}
+
+// VerificationMode returns the strict verification mode of the backend.
+func (s *SubmodelDatabase) VerificationMode() gen.VerificationMode {
+	return s.verificationMode
 }
 
 func (s *SubmodelDatabase) readDB(ctx context.Context) *sql.DB {

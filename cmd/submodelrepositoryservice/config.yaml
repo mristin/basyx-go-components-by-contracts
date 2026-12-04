@@ -78,6 +78,12 @@ general:
 #   privateKeyPath: "./rsa-key.pem"
 #   certificateChainPath: "./rsa-cert.pem"
 
+# Pre- and postconditions of delegated Operations (qualifiers with the
+# contract semantic IDs). Requires DB schema >= v1.2.5 for asynchronous $old. snapshots.
+contracts:
+  enabled: true
+  maxExpandedComparisons: 10000  # Upper bound of comparisons after expanding wildcards per phase.
+
 # Event Feed (CloudEvents REST). Requires DB schema >= v1.2.0 (feed_events).
 # Set eventing.feed.enabled: true to opt in. MQTT/Kafka sinks stay unimplemented.
 eventing:

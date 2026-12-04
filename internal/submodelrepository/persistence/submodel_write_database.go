@@ -39,6 +39,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
+	"github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/contracts"
 	submodelqueries "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/queries"
 	submodelelements "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/submodelElements"
 	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"
@@ -47,7 +48,7 @@ import (
 
 // CreateSubmodel creates a new submodel and performs an ABAC re-check before commit when ABAC is enabled.
 func (s *SubmodelDatabase) CreateSubmodel(ctx context.Context, submodel types.ISubmodel) (err error) {
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-NEWSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-NEWSM"); err != nil {
 		return err
 	}
 
@@ -79,7 +80,7 @@ func (s *SubmodelDatabase) CreateSubmodelInTransaction(ctx context.Context, tx *
 		return common.NewInternalServerError("SMREPO-NEWSM-NILTX transaction must not be nil")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-NEWSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-NEWSM"); err != nil {
 		return err
 	}
 
@@ -277,18 +278,24 @@ func (s *SubmodelDatabase) verifySubmodel(submodel types.ISubmodel, errorPrefix 
 	})
 }
 
-func (s *SubmodelDatabase) verifySubmodelWithElements(submodel types.ISubmodel, errorScope string) error {
+func (s *SubmodelDatabase) verifySubmodelWithElements(ctx context.Context, submodel types.ISubmodel, errorScope string) error {
 	if err := requireSubmodelIDShorts(submodel, errorScope); err != nil {
 		return err
 	}
-	return s.verifySubmodel(submodel, errorScope+"-VERIFY")
+	if err := s.verifySubmodel(submodel, errorScope+"-VERIFY"); err != nil {
+		return err
+	}
+	return contracts.ValidateSubmodelInvariants(ctx, submodel)
 }
 
-func (s *SubmodelDatabase) verifySubmodelMetadata(submodel types.ISubmodel) error {
+func (s *SubmodelDatabase) verifySubmodelMetadata(ctx context.Context, submodel types.ISubmodel) error {
 	if err := common.ValidateOptionalIDShort("SMREPO-PATCHSMMETA", "Submodel in the request body", submodel.IDShort()); err != nil {
 		return err
 	}
-	return s.verifySubmodel(submodel, "SMREPO-PATCHSMMETA-VERIFY")
+	if err := s.verifySubmodel(submodel, "SMREPO-PATCHSMMETA-VERIFY"); err != nil {
+		return err
+	}
+	return contracts.ValidateSubmodelInvariants(ctx, submodel)
 }
 
 func (s *SubmodelDatabase) verificationEnabled() bool {
@@ -322,7 +329,7 @@ func (s *SubmodelDatabase) PatchSubmodel(ctx context.Context, submodelID string,
 		return common.NewErrBadRequest("SMREPO-PATCHSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PATCHSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-PATCHSM"); err != nil {
 		return err
 	}
 
@@ -361,7 +368,7 @@ func (s *SubmodelDatabase) PatchSubmodelInTransaction(ctx context.Context, submo
 		return common.NewErrBadRequest("SMREPO-PATCHSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PATCHSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-PATCHSM"); err != nil {
 		return err
 	}
 	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
@@ -423,7 +430,7 @@ func (s *SubmodelDatabase) PatchSubmodelMetadata(ctx context.Context, submodelID
 		return common.NewErrBadRequest("SMREPO-PATCHSMMETA-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelMetadata(submodel); err != nil {
+	if err := s.verifySubmodelMetadata(ctx, submodel); err != nil {
 		return err
 	}
 
@@ -462,7 +469,7 @@ func (s *SubmodelDatabase) PatchSubmodelMetadataInTransaction(ctx context.Contex
 		return common.NewErrBadRequest("SMREPO-PATCHSMMETA-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelMetadata(submodel); err != nil {
+	if err := s.verifySubmodelMetadata(ctx, submodel); err != nil {
 		return err
 	}
 	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
@@ -515,7 +522,7 @@ func (s *SubmodelDatabase) PutSubmodel(ctx context.Context, submodelID string, s
 		return false, common.NewErrBadRequest("SMREPO-PUTSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-PUTSM"); err != nil {
 		return false, err
 	}
 
@@ -545,7 +552,7 @@ func (s *SubmodelDatabase) PutSubmodelWithResult(ctx context.Context, submodelID
 		return PutSubmodelResult{}, common.NewErrBadRequest("SMREPO-PUTSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-PUTSM"); err != nil {
 		return PutSubmodelResult{}, err
 	}
 
@@ -590,7 +597,7 @@ func (s *SubmodelDatabase) PutSubmodelInTransactionWithResult(ctx context.Contex
 		return PutSubmodelResult{}, common.NewErrBadRequest("SMREPO-PUTSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM"); err != nil {
+	if err := s.verifySubmodelWithElements(ctx, submodel, "SMREPO-PUTSM"); err != nil {
 		return PutSubmodelResult{}, err
 	}
 

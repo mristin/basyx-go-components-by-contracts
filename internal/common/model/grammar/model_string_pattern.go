@@ -41,10 +41,19 @@ const submodelReferenceValuePattern = `submodels` + arrayIndexPattern + `\.(?:ty
 const endpointValuePattern = `endpoints` + arrayIndexPattern + `\.(?:interface|protocolinformation\.href)`
 const submodelDescriptorValuePattern = `submodelDescriptors` + arrayIndexPattern + `\.(?:` + semanticIDValuePattern + `|` + supplementalSemanticIDValuePattern + `|idShort|id|` + endpointValuePattern + `)`
 
+const aasFieldPattern = `\$aas#(?:idShort|id|assetInformation\.assetKind|assetInformation\.assetType|assetInformation\.globalAssetId|assetInformation\.` + specificAssetIDValuePattern + `|` + submodelReferenceValuePattern + `)`
+const smFieldPattern = `\$sm#(?:` + semanticIDValuePattern + `|` + supplementalSemanticIDValuePattern + `|idShort|id)`
+const elementAttributePattern = `#(?:` + semanticIDValuePattern + `|` + supplementalSemanticIDValuePattern + `|idShort|value|valueType|language)`
+const smeFieldPattern = `\$sme(?:\.` + idShortPathPattern + `)?` + elementAttributePattern
+
+// oldFieldPrefixPattern matches the prefix of a postcondition field that reads the state at invocation time.
+const oldFieldPrefixPattern = `\$old\.`
+
+// ovFieldPattern matches the operation variables of an Operation contract.
+const ovFieldPattern = `\$ov(?:\.` + idShortPathPattern + `)?` + elementAttributePattern
+
 const pattern = `^(?:` +
-	`\$aas#(?:idShort|id|assetInformation\.assetKind|assetInformation\.assetType|assetInformation\.globalAssetId|assetInformation\.` + specificAssetIDValuePattern + `|` + submodelReferenceValuePattern + `)|` +
-	`\$sm#(?:` + semanticIDValuePattern + `|` + supplementalSemanticIDValuePattern + `|idShort|id)|` +
-	`\$sme(?:\.` + idShortPathPattern + `)?#(?:` + semanticIDValuePattern + `|` + supplementalSemanticIDValuePattern + `|idShort|value|valueType|language)|` +
+	`(?:` + oldFieldPrefixPattern + `)?(?:` + aasFieldPattern + `|` + smFieldPattern + `|` + smeFieldPattern + `|` + ovFieldPattern + `)|` +
 	`\$cd#(?:idShort|id)|` +
 	`\$aasdesc#(?:idShort|id|assetKind|assetType|globalAssetId|createdAt|` + specificAssetIDValuePattern + `|` + endpointValuePattern + `|` + submodelDescriptorValuePattern + `)|` +
 	`\$smdesc#(?:` + semanticIDValuePattern + `|` + supplementalSemanticIDValuePattern + `|idShort|id|createdAt|` + endpointValuePattern + `)|` +
@@ -68,6 +77,10 @@ var modelPatternRegex = regexp.MustCompile(pattern)
 //   - $aasdesc#  : AAS Descriptor references
 //   - $smdesc#   : Submodel Descriptor references
 //   - $bd#       : Basic Discovery references
+//   - $ov.       : Operation variables, only in Operation contracts
+//   - $old.      : Prefix of the above roots for values at invocation time, only in postconditions
+//
+// Query endpoints and access rules reject $ov and $old. through RejectContractOperands.
 //
 // Examples:
 //   - "$aas#idShort"

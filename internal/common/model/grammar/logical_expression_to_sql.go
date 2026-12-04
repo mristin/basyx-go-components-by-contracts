@@ -149,6 +149,31 @@ func NewResolvedFieldPathCollectorForAAS(hierarchyQueriesEnabled bool) *Resolved
 	return collector
 }
 
+// NewResolvedFieldPathCollectorForAASSubmodel creates an AAS collector whose
+// Submodel hierarchy fields ($sm, $sme) see only the referenced Submodel with
+// submodelIdentifier, so one condition can relate an AAS to one of its Submodels.
+func NewResolvedFieldPathCollectorForAASSubmodel(submodelIdentifier string) *ResolvedFieldPathCollector {
+	cfg := joinPlanConfigForAASWithHierarchy()
+	cfg.Rules["submodel"] = existsJoinRule{
+		Alias: "submodel",
+		Deps:  []string{"aas_submodel_reference_key"},
+		Apply: func(ds *goqu.SelectDataset) *goqu.SelectDataset {
+			return ds.Join(
+				goqu.T("submodel").As("submodel"),
+				goqu.On(
+					goqu.I("submodel.submodel_identifier").Eq(goqu.I("aas_submodel_reference_key.value")),
+					goqu.I("submodel.submodel_identifier").Eq(submodelIdentifier),
+					goqu.I("aas_submodel_reference.type").Eq(int(types.ReferenceTypesModelReference)),
+					goqu.I("aas_submodel_reference_key.type").Eq(int(types.KeyTypesSubmodel)),
+				),
+			)
+		},
+	}
+	collector := NewResolvedFieldPathCollectorWithConfig(&cfg)
+	collector.root = CollectorRootAAS
+	return collector
+}
+
 // NewResolvedFieldPathCollectorForNestedSMDesc creates a collector that
 // evaluates MATCH filters against the current submodel descriptor and
 // non-MATCH filters against its owning AAS descriptor.

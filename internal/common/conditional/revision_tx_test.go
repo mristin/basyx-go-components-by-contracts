@@ -299,3 +299,27 @@ func TestAddressedExistenceIsOnlyProbedForConditionalWrites(t *testing.T) {
 	require.NotNil(t, state.addressedExistence())
 	require.False(t, *state.addressedExistence())
 }
+
+func TestFlushedReportsChangedResourcesThatStillExist(t *testing.T) {
+	tx, mock := newMockTx(t)
+	ctx := context.Background()
+	deleted := Ref(KindSubmodel, "sm-deleted")
+	require.NoError(t, Touch(ctx, tx, submodelB, OpUpdate))
+	require.NoError(t, Touch(ctx, tx, submodelA, OpCreate))
+	require.NoError(t, Touch(ctx, tx, Ref(KindSubmodel, "sm-noop"), OpNoOp))
+	require.NoError(t, Touch(ctx, tx, deleted, OpDelete))
+	require.NoError(t, Touch(ctx, tx, shellA, OpUpdate))
+
+	mock.ExpectQuery(upsertPattern).
+		WillReturnRows(sqlmock.NewRows([]string{"kind", "identifier", "revision"}).
+			AddRow(string(KindAAS), shellA.Identifier, 1).
+			AddRow(string(KindSubmodel), submodelA.Identifier, 2).
+			AddRow(string(KindSubmodel), submodelB.Identifier, 3))
+
+	flushed, err := FlushTx(tx)
+	require.NoError(t, err)
+	require.Equal(t, []Kind{KindAAS, KindSubmodel}, flushed.ChangedKinds())
+	require.Equal(t, []string{"sm-a", "sm-b"}, flushed.Changed(KindSubmodel))
+	require.Equal(t, ctx, flushed.Context())
+	require.NoError(t, mock.ExpectationsWereMet())
+}

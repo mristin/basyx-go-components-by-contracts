@@ -280,8 +280,12 @@ services:
       - SERVER_STRICTVERIFICATION=off
       - GENERAL_AASREGISTRYINTEGRATION=true
       - GENERAL_EXTERNALURL=http://127.0.0.1:${BASYX_IT_AAS_API_PORT:-6006}
+      - SMREPO_DELEGATION_TRUSTED_HOSTS=localhost:*,127.0.0.1:*,[::1]:*,host.docker.internal:*,172.17.0.1:*,192.168.65.2:*,192.168.65.254:*
     ports:
       - "127.0.0.1:${BASYX_IT_AAS_API_PORT:-6006}:5004"
+    extra_hosts:
+      - "localhost:host-gateway"
+      - "host.docker.internal:host-gateway"
     command: ["/app/aasrepositoryservice", "-config", "/config/config.yaml"]
     depends_on:
       basyx_configuration:

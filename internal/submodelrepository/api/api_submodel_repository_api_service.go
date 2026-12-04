@@ -35,6 +35,7 @@ import (
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
+	"github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/contracts"
 	persistencepostgresql "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
 	submodelelements "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/submodelElements"
 	openapi "github.com/eclipse-basyx/basyx-go-components/pkg/submodelrepositoryapi"
@@ -50,6 +51,7 @@ type SubmodelRepositoryAPIAPIService struct {
 	asyncResultRetention     time.Duration
 	asyncDelegationSlots     chan struct{}
 	eventFeed                *eventfeed.Module
+	contractChecker          *contracts.Checker
 }
 
 const componentName = "SMREPO"
@@ -85,13 +87,15 @@ func NewSubmodelRepositoryAPIAPIService(
 	if len(managers) > 0 && managers[0] != nil {
 		asyncJobManager = managers[0]
 	}
-	return &SubmodelRepositoryAPIAPIService{
+	service := &SubmodelRepositoryAPIAPIService{
 		submodelBackend:          databaseBackend,
 		asyncJobManager:          asyncJobManager,
 		asyncJobLifecycleContext: ctx,
 		asyncResultRetention:     asyncResultRetention,
 		asyncDelegationSlots:     make(chan struct{}, maximumConcurrentDelegations),
 	}
+	service.contractChecker = newContractChecker(&service.submodelBackend)
+	return service
 }
 
 // SetEventFeed attaches an optional Event Feed module for create/update hooks.
@@ -793,6 +797,10 @@ func (s *SubmodelRepositoryAPIAPIService) PostSubmodel(
 ) (gen.ImplResponse, error) {
 	const operation = "PostSubmodel"
 
+	if response, ok := rejectInvalidSubmodelContracts(ctx, submodel, operation); !ok {
+		return response, nil
+	}
+
 	err := s.submodelBackend.CreateSubmodel(ctx, submodel)
 
 	if err != nil {
@@ -1064,6 +1072,10 @@ func (s *SubmodelRepositoryAPIAPIService) PutSubmodelByID(ctx context.Context, s
 		return newAPIErrorResponse(errors.New("submodel ID in path and body do not match"), http.StatusBadRequest, operation, "IdMismatch"), nil
 	}
 
+	if response, ok := rejectInvalidSubmodelContracts(ctx, submodel, operation); !ok {
+		return response, nil
+	}
+
 	putResult, err := s.submodelBackend.PutSubmodelWithResult(ctx, decodedIdentifier, submodel)
 	if err != nil {
 		if common.IsErrDenied(err) {
@@ -1156,6 +1168,10 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByID(ctx context.Context,
 	mergedSubmodel, mergedErr := jsonization.SubmodelFromJsonable(mergedJSON)
 	if mergedErr != nil {
 		return newAPIErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodel"), nil
+	}
+
+	if response, ok := rejectInvalidSubmodelContracts(ctx, mergedSubmodel, operation); !ok {
+		return response, nil
 	}
 
 	err := error(nil)
@@ -1483,6 +1499,10 @@ func (s *SubmodelRepositoryAPIAPIService) PostSubmodelElementSubmodelRepo(ctx co
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
 	}
 
+	if response, ok := rejectInvalidElementContracts(ctx, submodelElement, operation); !ok {
+		return response, nil
+	}
+
 	if err := s.submodelBackend.AddSubmodelElement(ctx, decodedSubmodelIdentifier, submodelElement); err != nil {
 		if common.IsErrDenied(err) {
 			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
@@ -1753,6 +1773,10 @@ func (s *SubmodelRepositoryAPIAPIService) PutSubmodelElementByPathSubmodelRepo(c
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
 	}
 
+	if response, ok := rejectInvalidElementContracts(ctx, submodelElement, operation); !ok {
+		return response, nil
+	}
+
 	isUpdate, err := s.submodelBackend.PutSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, submodelElement)
 	if err != nil {
 		if common.IsErrDenied(err) {
@@ -1800,6 +1824,10 @@ func (s *SubmodelRepositoryAPIAPIService) PostSubmodelElementByPathSubmodelRepo(
 	decodedSubmodelIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
 	if decodeErr != nil {
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+	}
+
+	if response, ok := rejectInvalidElementContracts(ctx, submodelElement, operation); !ok {
+		return response, nil
 	}
 
 	insertedPath, err := s.submodelBackend.AddSubmodelElementWithPath(ctx, decodedSubmodelIdentifier, idShortPath, submodelElement)
@@ -1887,6 +1915,10 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo
 		return newAPIErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodelElement"), nil
 	}
 
+	if response, ok := rejectInvalidElementContracts(ctx, mergedElement, operation); !ok {
+		return response, nil
+	}
+
 	err := s.submodelBackend.UpdateSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, mergedElement, false)
 	if err != nil {
 		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
@@ -1953,6 +1985,10 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathMetadataSubm
 	}
 	if rawPatchJSON, hasRawPatch := common.GetSubmodelElementMetadataPatch(ctx); hasRawPatch {
 		patchJSON = rawPatchJSON
+	}
+
+	if response, ok := s.rejectInvalidMetadataPatchContracts(ctx, decodedSubmodelIdentifier, idShortPath, patchJSON, operation); !ok {
+		return response, nil
 	}
 
 	if err := s.submodelBackend.PatchSubmodelElementMetadata(ctx, decodedSubmodelIdentifier, idShortPath, patchJSON); err != nil {
@@ -2248,10 +2284,13 @@ type preparedOperationDelegation struct {
 	element                   types.ISubmodelElement
 	delegationURL             string
 	timeout                   time.Duration
+	scope                     invocationScope
+	contracts                 contracts.Set
 }
 
 func (s *SubmodelRepositoryAPIAPIService) prepareOperationDelegation(
 	ctx context.Context,
+	scope invocationScope,
 	submodelIdentifier string,
 	idShortPath string,
 	clientTimeoutDuration string,
@@ -2288,11 +2327,18 @@ func (s *SubmodelRepositoryAPIAPIService) prepareOperationDelegation(
 		return preparedOperationDelegation{}, newAPIErrorResponse(verifyErr, status, operation, "Precondition"), false
 	}
 
+	operationContracts, response, ok := parseOperationContracts(ctx, element, operation)
+	if !ok {
+		return preparedOperationDelegation{}, response, false
+	}
+
 	return preparedOperationDelegation{
 		decodedSubmodelIdentifier: decodedSubmodelIdentifier,
 		element:                   element,
 		delegationURL:             delegationURL,
 		timeout:                   timeout,
+		scope:                     scope,
+		contracts:                 operationContracts,
 	}, gen.ImplResponse{}, true
 }
 
@@ -2337,18 +2383,52 @@ func invokePreparedOperation(
 //
 //nolint:revive
 func (s *SubmodelRepositoryAPIAPIService) InvokeOperationSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest, async bool) (gen.ImplResponse, error) {
+	return s.invokeOperation(ctx, invocationScope{}, submodelIdentifier, idShortPath, operationRequest, async)
+}
+
+// InvokeOperationInShell synchronously invokes an Operation through the AAS
+// superpath. aasIdentifier is the decoded identifier of the AAS, verified to
+// exist, to be readable by the caller and to reference the Submodel; $aas in
+// the Operation's contracts refers to it.
+func (s *SubmodelRepositoryAPIAPIService) InvokeOperationInShell(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest) (gen.ImplResponse, error) {
+	return s.invokeOperation(ctx, invocationScope{aasIdentifier: aasIdentifier}, submodelIdentifier, idShortPath, operationRequest, false)
+}
+
+func (s *SubmodelRepositoryAPIAPIService) invokeOperation(ctx context.Context, scope invocationScope, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest, async bool) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationSubmodelRepo"
 
 	if async {
-		return s.invokeOperationAsync(ctx, submodelIdentifier, idShortPath, operationRequest)
+		return s.invokeOperationAsync(ctx, scope, submodelIdentifier, idShortPath, operationRequest)
 	}
 
-	prepared, response, ok := s.prepareOperationDelegation(ctx, submodelIdentifier, idShortPath, operationRequest.ClientTimeoutDuration, operation)
+	prepared, response, ok := s.prepareOperationDelegation(ctx, scope, submodelIdentifier, idShortPath, operationRequest.ClientTimeoutDuration, operation)
 	if !ok {
 		return response, nil
 	}
 
-	return invokePreparedOperation(ctx, prepared, buildDelegatedOperationInput(operationRequest), operation)
+	return s.invokePreparedOperationWithContracts(ctx, prepared, operationRequest, operation)
+}
+
+// invokePreparedOperationWithContracts delegates a synchronous invocation
+// between its precondition and postcondition checks (section 4.1).
+func (s *SubmodelRepositoryAPIAPIService) invokePreparedOperationWithContracts(
+	ctx context.Context,
+	prepared preparedOperationDelegation,
+	operationRequest gen.OperationRequest,
+	operation string,
+) (gen.ImplResponse, error) {
+	run, response, ok := s.checkInvocationPreconditions(ctx, prepared, operationRequest, operation)
+	if !ok {
+		return response, nil
+	}
+	if response, ok = s.captureInvocationSnapshot(ctx, run, operation); !ok {
+		return response, nil
+	}
+	result, invokeErr := invokePreparedOperation(ctx, prepared, buildDelegatedOperationInput(operationRequest), operation)
+	if invokeErr != nil {
+		return result, invokeErr
+	}
+	return s.checkInvocationPostconditions(ctx, run, result, operation), nil
 }
 
 // InvokeOperationValueOnly - Synchronously or asynchronously invokes an Operation at a specified path
@@ -2356,9 +2436,19 @@ func (s *SubmodelRepositoryAPIAPIService) InvokeOperationSubmodelRepo(ctx contex
 //nolint:revive
 func (s *SubmodelRepositoryAPIAPIService) InvokeOperationValueOnly(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly, async bool) (gen.ImplResponse, error) {
 	_ = aasIdentifier
+	return s.invokeOperationValueOnly(ctx, invocationScope{}, submodelIdentifier, idShortPath, operationRequestValueOnly, async)
+}
+
+// InvokeOperationValueOnlyInShell synchronously invokes an Operation with
+// value-only arguments through the AAS superpath; see InvokeOperationInShell.
+func (s *SubmodelRepositoryAPIAPIService) InvokeOperationValueOnlyInShell(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly) (gen.ImplResponse, error) {
+	return s.invokeOperationValueOnly(ctx, invocationScope{aasIdentifier: aasIdentifier}, submodelIdentifier, idShortPath, operationRequestValueOnly, false)
+}
+
+func (s *SubmodelRepositoryAPIAPIService) invokeOperationValueOnly(ctx context.Context, scope invocationScope, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly, async bool) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationValueOnly"
 
-	prepared, response, ok := s.prepareOperationDelegation(ctx, submodelIdentifier, idShortPath, operationRequestValueOnly.ClientTimeoutDuration, operation)
+	prepared, response, ok := s.prepareOperationDelegation(ctx, scope, submodelIdentifier, idShortPath, operationRequestValueOnly.ClientTimeoutDuration, operation)
 	if !ok {
 		return response, nil
 	}
@@ -2371,7 +2461,7 @@ func (s *SubmodelRepositoryAPIAPIService) InvokeOperationValueOnly(ctx context.C
 		return s.startPreparedOperationAsync(ctx, submodelIdentifier, idShortPath, operationRequest, prepared, operation)
 	}
 
-	result, invokeErr := invokePreparedOperation(ctx, prepared, buildDelegatedOperationInput(operationRequest), operation)
+	result, invokeErr := s.invokePreparedOperationWithContracts(ctx, prepared, operationRequest, operation)
 	if invokeErr != nil || result.Code != http.StatusOK {
 		return result, invokeErr
 	}
@@ -2393,13 +2483,26 @@ func (s *SubmodelRepositoryAPIAPIService) InvokeOperationAsync(ctx context.Conte
 		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
 	}
 
-	return s.invokeOperationAsync(ctx, submodelIdentifier, idShortPath, operationRequest)
+	return s.invokeOperationAsync(ctx, invocationScope{}, submodelIdentifier, idShortPath, operationRequest)
 }
 
-func (s *SubmodelRepositoryAPIAPIService) invokeOperationAsync(ctx context.Context, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest) (gen.ImplResponse, error) {
+// InvokeOperationAsyncInShell asynchronously invokes an Operation through the
+// AAS superpath; see InvokeOperationInShell.
+func (s *SubmodelRepositoryAPIAPIService) InvokeOperationAsyncInShell(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationAsync"
 
-	prepared, response, ok := s.prepareOperationDelegation(ctx, submodelIdentifier, idShortPath, operationRequest.ClientTimeoutDuration, operation)
+	if strings.TrimSpace(operationRequest.ClientTimeoutDuration) == "" {
+		timeoutRequiredErr := errors.New("SMREPO-INVOKEOPASY-MISSINGTIMEOUT clientTimeoutDuration is required")
+		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
+	}
+
+	return s.invokeOperationAsync(ctx, invocationScope{aasIdentifier: aasIdentifier}, submodelIdentifier, idShortPath, operationRequest)
+}
+
+func (s *SubmodelRepositoryAPIAPIService) invokeOperationAsync(ctx context.Context, scope invocationScope, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest) (gen.ImplResponse, error) {
+	const operation = "InvokeOperationAsync"
+
+	prepared, response, ok := s.prepareOperationDelegation(ctx, scope, submodelIdentifier, idShortPath, operationRequest.ClientTimeoutDuration, operation)
 	if !ok {
 		return response, nil
 	}
@@ -2417,6 +2520,11 @@ func (s *SubmodelRepositoryAPIAPIService) startPreparedOperationAsync(
 	decodedSubmodelIdentifier := prepared.decodedSubmodelIdentifier
 	delegationURL := prepared.delegationURL
 	timeout := prepared.timeout
+
+	run, response, ok := s.checkInvocationPreconditions(ctx, prepared, operationRequest, operation)
+	if !ok {
+		return response, nil
+	}
 
 	if !s.tryAcquireAsyncDelegationSlot() {
 		capacityErr := errors.New("SMREPO-INVOKEOPASY-CAPACITY asynchronous delegation capacity is exhausted")
@@ -2437,8 +2545,13 @@ func (s *SubmodelRepositoryAPIAPIService) startPreparedOperationAsync(
 		return newAPIErrorResponse(handleErr, http.StatusInternalServerError, operation, "CreateAsyncHandle"), nil
 	}
 
+	if response, ok := s.persistInvocationSnapshot(ctx, handleID, run, operation); !ok {
+		s.releaseAsyncDelegationSlot()
+		return response, nil
+	}
+
 	delegatedInput := buildDelegatedOperationInput(operationRequest)
-	go s.executePreparedOperationAsync(ctx, handleID, delegationURL, delegatedInput, timeout, operation)
+	go s.executePreparedOperationAsync(ctx, handleID, delegationURL, delegatedInput, timeout, run, operation)
 
 	location := fmt.Sprintf(
 		"/submodels/%s/submodel-elements/%s/operation-status/%s",
@@ -2456,6 +2569,7 @@ func (s *SubmodelRepositoryAPIAPIService) executePreparedOperationAsync(
 	delegationURL string,
 	delegatedInput []types.IOperationVariable,
 	timeout time.Duration,
+	run *contractRun,
 	operation string,
 ) {
 	defer s.releaseAsyncDelegationSlot()
@@ -2490,6 +2604,10 @@ func (s *SubmodelRepositoryAPIAPIService) executePreparedOperationAsync(
 
 	persistenceCtx, cancelPersistence := asyncPersistenceContext(delegationCtx)
 	defer cancelPersistence()
+	if response, ok := s.checkAsyncPostconditions(persistenceCtx, handleID, run, finalResult, operation); !ok {
+		s.failPreparedOperationAsync(persistenceCtx, handleID, gen.EXECUTIONSTATE_FAILED, response, "SMREPO-INVOKEOPASY-PERSISTCONTRACT")
+		return
+	}
 	if err := s.asyncJobManager.CompletePayload(persistenceCtx, handleID, finalResult); err != nil {
 		slog.ErrorContext(persistenceCtx, "asynchronous delegated operation result persistence failed", "error.code", "SMREPO-INVOKEOPASY-PERSISTRESULT", "error", err, "async_job.handle_id", handleID)
 	}
@@ -2515,6 +2633,16 @@ func (s *SubmodelRepositoryAPIAPIService) failPreparedOperationAsync(
 //nolint:revive
 func (s *SubmodelRepositoryAPIAPIService) InvokeOperationAsyncValueOnly(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly) (gen.ImplResponse, error) {
 	_ = aasIdentifier
+	return s.invokeOperationAsyncValueOnly(ctx, invocationScope{}, submodelIdentifier, idShortPath, operationRequestValueOnly)
+}
+
+// InvokeOperationAsyncValueOnlyInShell asynchronously invokes an Operation with
+// value-only arguments through the AAS superpath; see InvokeOperationInShell.
+func (s *SubmodelRepositoryAPIAPIService) InvokeOperationAsyncValueOnlyInShell(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly) (gen.ImplResponse, error) {
+	return s.invokeOperationAsyncValueOnly(ctx, invocationScope{aasIdentifier: aasIdentifier}, submodelIdentifier, idShortPath, operationRequestValueOnly)
+}
+
+func (s *SubmodelRepositoryAPIAPIService) invokeOperationAsyncValueOnly(ctx context.Context, scope invocationScope, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationAsyncValueOnly"
 
 	if strings.TrimSpace(operationRequestValueOnly.ClientTimeoutDuration) == "" {
@@ -2522,7 +2650,7 @@ func (s *SubmodelRepositoryAPIAPIService) InvokeOperationAsyncValueOnly(ctx cont
 		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
 	}
 
-	prepared, response, ok := s.prepareOperationDelegation(ctx, submodelIdentifier, idShortPath, operationRequestValueOnly.ClientTimeoutDuration, operation)
+	prepared, response, ok := s.prepareOperationDelegation(ctx, scope, submodelIdentifier, idShortPath, operationRequestValueOnly.ClientTimeoutDuration, operation)
 	if !ok {
 		return response, nil
 	}

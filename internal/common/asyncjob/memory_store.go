@@ -37,11 +37,12 @@ import (
 
 type memoryStore struct {
 	sync.Mutex
-	records map[string]Record
+	records   map[string]Record
+	snapshots map[string][]byte
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{records: make(map[string]Record)}
+	return &memoryStore{records: make(map[string]Record), snapshots: make(map[string][]byte)}
 }
 
 func (s *memoryStore) Create(_ context.Context, handleID string, record Record) error {
@@ -86,6 +87,7 @@ func (s *memoryStore) Transition(
 	record.ExpiresAt = expiresAt
 	record.LeaseExpiresAt = time.Time{}
 	s.records[handleID] = record
+	delete(s.snapshots, handleID)
 	return true, nil
 }
 
@@ -115,6 +117,7 @@ func (s *memoryStore) Delete(_ context.Context, handleID string, managerKey stri
 		record.ManagerKey == managerKey &&
 		(ownerKey == "" || record.OwnerKey == ownerKey) {
 		delete(s.records, handleID)
+		delete(s.snapshots, handleID)
 	}
 	return nil
 }
@@ -150,6 +153,7 @@ func (s *memoryStore) RecoverAbandoned(
 		record.ExpiresAt = expiresAt
 		record.LeaseExpiresAt = time.Time{}
 		s.records[handleID] = record
+		delete(s.snapshots, handleID)
 		recovered++
 	}
 	return recovered, nil
@@ -168,6 +172,7 @@ func (s *memoryStore) DeleteExpired(
 			continue
 		}
 		delete(s.records, handleID)
+		delete(s.snapshots, handleID)
 		deleted++
 	}
 	return deleted, nil

@@ -124,6 +124,9 @@ func (j *AccessPermissionRuleFILTER) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("AccessPermissionRuleFILTER: exactly one of CONDITION or USEFORMULA must be defined")
 	}
 
+	if err := rejectOptionalContractOperands(plain.CONDITION); err != nil {
+		return err
+	}
 	*j = AccessPermissionRuleFILTER(plain)
 	return nil
 }
