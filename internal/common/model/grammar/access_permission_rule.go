@@ -185,6 +185,9 @@ func (j *AccessPermissionRule) UnmarshalJSON(value []byte) error {
 	if !hasObjects && !hasUseObjects {
 		return fmt.Errorf("AccessPermissionRule: OBJECTS or USEOBJECTS must be defined")
 	}
+	if err := rejectOptionalContractOperands(plain.FORMULA); err != nil {
+		return err
+	}
 
 	*j = AccessPermissionRule(plain)
 	return nil

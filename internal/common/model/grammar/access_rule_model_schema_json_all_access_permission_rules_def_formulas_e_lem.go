@@ -99,6 +99,9 @@ func (j *AccessRuleModelSchemaJSONAllAccessPermissionRulesDEFFORMULASElem) Unmar
 	if err := common.UnmarshalAndDisallowUnknownFields(value, &plain); err != nil {
 		return err
 	}
+	if err := RejectContractOperands(plain.Formula); err != nil {
+		return err
+	}
 	*j = AccessRuleModelSchemaJSONAllAccessPermissionRulesDEFFORMULASElem(plain)
 	return nil
 }

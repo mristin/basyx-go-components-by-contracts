@@ -110,6 +110,9 @@ func (j *Query) UnmarshalJSON(value []byte) error {
 	if err := common.UnmarshalAndDisallowUnknownFields(value, &plain); err != nil {
 		return err
 	}
+	if err := rejectContractOperandsInQuery(Query(plain)); err != nil {
+		return err
+	}
 	*j = Query(plain)
 	return nil
 }
