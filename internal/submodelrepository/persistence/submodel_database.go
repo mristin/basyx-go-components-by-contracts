@@ -108,6 +108,7 @@ func NewSubmodelDatabaseFromPools(writer *sql.DB, reader *sql.DB, privateKey *rs
 		privateKey:       privateKey,
 		verificationMode: verificationMode,
 	}
+	database.registerInvariantCheck()
 	return database, nil
 }
 

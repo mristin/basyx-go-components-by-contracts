@@ -88,6 +88,13 @@ type StatusError interface {
 	HTTPStatus() int
 }
 
+// MessagesError is an error that reports several messages, such as one per
+// violated invariant. NewErrorResponse returns one Message per text.
+type MessagesError interface {
+	error
+	ErrorMessages() []string
+}
+
 // NewErrorMessage creates an error Message with a UTC timestamp as required by
 // the AAS API Message schema.
 func NewErrorMessage(text, code, correlationID string) Message {
@@ -127,8 +134,17 @@ func NewErrorResponse(err error, status int, component, function, info string) I
 	if errors.As(err, &statusErr) {
 		status = statusErr.HTTPStatus()
 	}
-	message := NewErrorMessage(err.Error(), strconv.Itoa(status), NewErrorCorrelationID(component, status, function, info))
-	return Response(status, Result{Messages: []Message{message}})
+	texts := []string{err.Error()}
+	var messagesErr MessagesError
+	if errors.As(err, &messagesErr) && len(messagesErr.ErrorMessages()) > 0 {
+		texts = messagesErr.ErrorMessages()
+	}
+	correlationID := NewErrorCorrelationID(component, status, function, info)
+	messages := make([]Message, 0, len(texts))
+	for _, text := range texts {
+		messages = append(messages, NewErrorMessage(text, strconv.Itoa(status), correlationID))
+	}
+	return Response(status, Result{Messages: messages})
 }
 
 // ErrorText returns the trimmed text of the first message of an error
